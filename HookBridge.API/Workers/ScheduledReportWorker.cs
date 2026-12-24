@@ -4,7 +4,7 @@ using Microsoft.EntityFrameworkCore;
 
 namespace HookBridge.API.Workers;
 
-public sealed class ScheduledReportWorker(IServiceScopeFactory scopes,IPasswordResetEmailSender email,ILogger<ScheduledReportWorker> logger):BackgroundService
+public sealed class ScheduledReportWorker(IServiceScopeFactory scopes,ILogger<ScheduledReportWorker> logger):BackgroundService
 {
     protected override async Task ExecuteAsync(CancellationToken stoppingToken)
     {
@@ -12,8 +12,8 @@ public sealed class ScheduledReportWorker(IServiceScopeFactory scopes,IPasswordR
         {
             try
             {
-                await using var scope=scopes.CreateAsyncScope();var db=scope.ServiceProvider.GetRequiredService<AppDbContext>();
-                var due=await db.ScheduledReports.Where(x=>x.IsActive&&x.NextRunAt<=DateTime.UtcNow).Take(20).ToListAsync(stoppingToken);
+                await using var scope=scopes.CreateAsyncScope();var db=scope.ServiceProvider.GetRequiredService<AppDbContext>();var email=scope.ServiceProvider.GetRequiredService<IPasswordResetEmailSender>();
+                var due=await db.ScheduledReports.Where(x=>x.IsActive&&x.NextRunAt<=DateTime.UtcNow).OrderBy(x=>x.NextRunAt).Take(20).ToListAsync(stoppingToken);
                 foreach(var report in due)
                 {
                     var from=report.Frequency=="Monthly"?DateTime.UtcNow.AddMonths(-1):DateTime.UtcNow.AddDays(-7);
@@ -30,3 +30,5 @@ public sealed class ScheduledReportWorker(IServiceScopeFactory scopes,IPasswordR
         }
     }
 }
+
+
