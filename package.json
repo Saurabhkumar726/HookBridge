@@ -1,0 +1,1 @@
+{"name":"hookbridge","private":true,"version":"1.0.0","scripts":{"dev":"npm --prefix hookbridge-client run dev","build":"npm --prefix hookbridge-client run build"}}

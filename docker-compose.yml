@@ -1,0 +1,53 @@
+﻿services:
+  sqlserver:
+    image: mcr.microsoft.com/mssql/server:2022-latest
+    environment:
+      ACCEPT_EULA: "Y"
+      MSSQL_PID: Developer
+      MSSQL_SA_PASSWORD: "${MSSQL_SA_PASSWORD:?Set MSSQL_SA_PASSWORD in .env}"
+    ports: ["1433:1433"]
+    volumes: ["hookbridge-sql:/var/opt/mssql"]
+    healthcheck:
+      test: ["CMD-SHELL", "/opt/mssql-tools18/bin/sqlcmd -S localhost -U sa -P \"$$MSSQL_SA_PASSWORD\" -C -Q 'SELECT 1' >/dev/null 2>&1"]
+      interval: 10s
+      timeout: 5s
+      retries: 20
+  db-init:
+    image: mcr.microsoft.com/mssql/server:2022-latest
+    entrypoint: ["/bin/bash", "/scripts/initialize-database.sh"]
+    environment:
+      MSSQL_SA_PASSWORD: "${MSSQL_SA_PASSWORD:?Set MSSQL_SA_PASSWORD in .env}"
+    volumes:
+      - ./docker/initialize-database.sh:/scripts/initialize-database.sh:ro
+      - ./database:/scripts:ro
+    depends_on:
+      sqlserver:
+        condition: service_healthy
+  api:
+    build: .
+    environment:
+      ASPNETCORE_ENVIRONMENT: Production
+      ConnectionStrings__Default: "Server=sqlserver,1433;Database=HookBridge;User Id=sa;Password=${MSSQL_SA_PASSWORD};TrustServerCertificate=True;Encrypt=True"
+      Jwt__Key: "${JWT_KEY:?Set JWT_KEY in .env}"
+      PayloadEncryption__Key: "${PAYLOAD_ENCRYPTION_KEY:?Set PAYLOAD_ENCRYPTION_KEY in .env}"
+      DataProtection__KeyPath: /var/opt/hookbridge/keys
+      Cors__Origins__0: http://localhost:5173
+      Cors__Origins__1: http://localhost:8081
+    volumes: ["hookbridge-keys:/var/opt/hookbridge/keys"]
+    ports: ["5080:8080"]
+    depends_on:
+      db-init:
+        condition: service_completed_successfully
+  web:
+    build:
+      context: ./hookbridge-client
+      args:
+        VITE_API_URL: http://localhost:5080
+    ports: ["8081:80"]
+    depends_on: [api]
+volumes:
+  hookbridge-sql:
+  hookbridge-keys:
+
+
+

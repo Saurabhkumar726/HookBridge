@@ -1,0 +1,17 @@
+﻿namespace HookBridge.API.DTOs;
+public record RegisterRequest(string CompanyName,string Email,string Password);
+public record LoginRequest(string Email,string Password,string? MfaCode=null);
+public record RefreshRequest(string RefreshToken);
+public record ForgotPasswordRequest(string Email);
+public record ResetPasswordRequest(string Email,string Token,string NewPassword);
+public record EndpointRequest(string Name,string Url,string[] EventTypes,string? Environment=null,string? RedactedFields=null,int AutoPauseFailureThreshold=5);
+public record ApiKeyRequest(string Name,string[]? Scopes,string? Environment=null,DateTime? ExpiresAt=null,string? AllowedIpAddresses=null,int RateLimitPerMinute=60);
+public record EventRequest(string Type,System.Text.Json.JsonElement Data);
+public record BulkReplayRequest(Guid[] DeliveryIds);
+public record TeamInvitationRequest(string Email,string Role);
+public record AcceptInvitationRequest(string Token,string Password,string? Name);
+public record EnvironmentRequest(string Name);
+public record EventSchemaRequest(string Environment,string EventType,string SchemaJson);
+public record TenantSettingsRequest(int MaxDeliveryAttempts,int[] RetryIntervalsSeconds,int MonthlyEventLimit,int MaxEventSizeBytes=262144);
+public record AlertSubscriptionRequest(string Channel,string Destination);
+public record ApiKeyPolicyRequest(DateTime? ExpiresAt,string[] AllowedIpAddresses,string[] Scopes,string Environment,int RateLimitPerMinute=60);

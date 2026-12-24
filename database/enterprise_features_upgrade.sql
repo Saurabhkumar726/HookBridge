@@ -1,0 +1,26 @@
+﻿USE HookBridge;
+GO
+SET ANSI_NULLS ON;
+SET QUOTED_IDENTIFIER ON;
+GO
+IF COL_LENGTH('dbo.Tenants','OwnerUserId') IS NULL ALTER TABLE dbo.Tenants ADD OwnerUserId uniqueidentifier NULL;
+IF COL_LENGTH('dbo.Tenants','EventRetentionDays') IS NULL ALTER TABLE dbo.Tenants ADD EventRetentionDays int NOT NULL CONSTRAINT DF_Tenants_EventRetentionDays DEFAULT 365;
+IF COL_LENGTH('dbo.Events','SecurityWarningsJson') IS NULL ALTER TABLE dbo.Events ADD SecurityWarningsJson nvarchar(max) NOT NULL CONSTRAINT DF_Events_SecurityWarnings DEFAULT '[]';
+IF COL_LENGTH('dbo.WebhookDeliveries','LeaseExpiresAt') IS NULL ALTER TABLE dbo.WebhookDeliveries ADD LeaseExpiresAt datetime2 NULL;
+IF COL_LENGTH('dbo.WebhookEndpoints','OwnerUserId') IS NULL ALTER TABLE dbo.WebhookEndpoints ADD OwnerUserId uniqueidentifier NULL;
+IF COL_LENGTH('dbo.WebhookEndpoints','TransformRulesJson') IS NULL ALTER TABLE dbo.WebhookEndpoints ADD TransformRulesJson nvarchar(max) NOT NULL CONSTRAINT DF_Endpoints_TransformRules DEFAULT '[]';
+IF COL_LENGTH('dbo.WebhookEndpoints','MaxConcurrentDeliveries') IS NULL ALTER TABLE dbo.WebhookEndpoints ADD MaxConcurrentDeliveries int NOT NULL CONSTRAINT DF_Endpoints_MaxConcurrent DEFAULT 1;
+IF COL_LENGTH('dbo.WebhookEndpoints','ClientCertificatePath') IS NULL ALTER TABLE dbo.WebhookEndpoints ADD ClientCertificatePath nvarchar(1024) NOT NULL CONSTRAINT DF_Endpoints_ClientCertPath DEFAULT '';
+IF COL_LENGTH('dbo.WebhookEndpoints','PreserveOrder') IS NULL ALTER TABLE dbo.WebhookEndpoints ADD PreserveOrder bit NOT NULL CONSTRAINT DF_Endpoints_PreserveOrder DEFAULT 0;
+GO
+IF NOT EXISTS(SELECT 1 FROM sys.foreign_keys WHERE name='FK_Tenants_OwnerUser') ALTER TABLE dbo.Tenants ADD CONSTRAINT FK_Tenants_OwnerUser FOREIGN KEY(OwnerUserId) REFERENCES dbo.Users(Id);
+IF OBJECT_ID('dbo.EndpointTemplates','U') IS NULL CREATE TABLE dbo.EndpointTemplates(Id uniqueidentifier NOT NULL CONSTRAINT PK_EndpointTemplates PRIMARY KEY,TenantId uniqueidentifier NOT NULL,Name nvarchar(120) NOT NULL,ConfigurationJson nvarchar(max) NOT NULL,CreatedAt datetime2 NOT NULL,CONSTRAINT FK_EndpointTemplates_Tenants FOREIGN KEY(TenantId) REFERENCES dbo.Tenants(Id));
+IF NOT EXISTS(SELECT 1 FROM sys.indexes WHERE name='UX_EndpointTemplates_Tenant_Name') CREATE UNIQUE INDEX UX_EndpointTemplates_Tenant_Name ON dbo.EndpointTemplates(TenantId,Name);
+IF OBJECT_ID('dbo.DeliveryAnnotations','U') IS NULL CREATE TABLE dbo.DeliveryAnnotations(Id uniqueidentifier NOT NULL CONSTRAINT PK_DeliveryAnnotations PRIMARY KEY,TenantId uniqueidentifier NOT NULL,DeliveryId uniqueidentifier NOT NULL,UserId uniqueidentifier NOT NULL,Note nvarchar(2000) NOT NULL,CreatedAt datetime2 NOT NULL,CONSTRAINT FK_DeliveryAnnotations_Tenants FOREIGN KEY(TenantId) REFERENCES dbo.Tenants(Id),CONSTRAINT FK_DeliveryAnnotations_Deliveries FOREIGN KEY(DeliveryId) REFERENCES dbo.WebhookDeliveries(Id),CONSTRAINT FK_DeliveryAnnotations_Users FOREIGN KEY(UserId) REFERENCES dbo.Users(Id));
+IF NOT EXISTS(SELECT 1 FROM sys.indexes WHERE name='IX_DeliveryAnnotations_Tenant_Delivery_Created') CREATE INDEX IX_DeliveryAnnotations_Tenant_Delivery_Created ON dbo.DeliveryAnnotations(TenantId,DeliveryId,CreatedAt);
+IF OBJECT_ID('dbo.IncidentTimelineEntries','U') IS NULL CREATE TABLE dbo.IncidentTimelineEntries(Id uniqueidentifier NOT NULL CONSTRAINT PK_IncidentTimelineEntries PRIMARY KEY,TenantId uniqueidentifier NOT NULL,Title nvarchar(200) NOT NULL,Status nvarchar(20) NOT NULL,Details nvarchar(2000) NOT NULL,EndpointId uniqueidentifier NULL,CreatedAt datetime2 NOT NULL,ResolvedAt datetime2 NULL,CONSTRAINT FK_IncidentTimelineEntries_Tenants FOREIGN KEY(TenantId) REFERENCES dbo.Tenants(Id),CONSTRAINT FK_IncidentTimelineEntries_Endpoints FOREIGN KEY(EndpointId) REFERENCES dbo.WebhookEndpoints(Id));
+IF OBJECT_ID('dbo.ScheduledReports','U') IS NULL CREATE TABLE dbo.ScheduledReports(Id uniqueidentifier NOT NULL CONSTRAINT PK_ScheduledReports PRIMARY KEY,TenantId uniqueidentifier NOT NULL,Destination nvarchar(320) NOT NULL,Frequency nvarchar(20) NOT NULL,NextRunAt datetime2 NOT NULL,IsActive bit NOT NULL,CreatedAt datetime2 NOT NULL,CONSTRAINT FK_ScheduledReports_Tenants FOREIGN KEY(TenantId) REFERENCES dbo.Tenants(Id));
+IF NOT EXISTS(SELECT 1 FROM sys.indexes WHERE name='IX_ScheduledReports_Active_NextRun') CREATE INDEX IX_ScheduledReports_Active_NextRun ON dbo.ScheduledReports(IsActive,NextRunAt);
+IF OBJECT_ID('dbo.SupportAccessGrants','U') IS NULL CREATE TABLE dbo.SupportAccessGrants(Id uniqueidentifier NOT NULL CONSTRAINT PK_SupportAccessGrants PRIMARY KEY,TenantId uniqueidentifier NOT NULL,UserId uniqueidentifier NOT NULL,GrantedByUserId uniqueidentifier NOT NULL,Reason nvarchar(500) NOT NULL,ExpiresAt datetime2 NOT NULL,CreatedAt datetime2 NOT NULL,RevokedAt datetime2 NULL,CONSTRAINT FK_SupportAccessGrants_Tenants FOREIGN KEY(TenantId) REFERENCES dbo.Tenants(Id),CONSTRAINT FK_SupportAccessGrants_Users FOREIGN KEY(UserId) REFERENCES dbo.Users(Id),CONSTRAINT FK_SupportAccessGrants_GrantedBy FOREIGN KEY(GrantedByUserId) REFERENCES dbo.Users(Id));
+IF NOT EXISTS(SELECT 1 FROM dbo.Tenants t JOIN dbo.Users u ON u.TenantId=t.Id WHERE t.OwnerUserId=u.Id) UPDATE t SET OwnerUserId=(SELECT TOP 1 u.Id FROM dbo.Users u WHERE u.TenantId=t.Id ORDER BY CASE WHEN u.Role='Admin' THEN 0 ELSE 1 END,u.CreatedAt) FROM dbo.Tenants t WHERE t.OwnerUserId IS NULL;
+GO
