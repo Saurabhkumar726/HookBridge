@@ -1,4 +1,4 @@
-﻿using System.Security.Cryptography;
+using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
 using HookBridge.API.Data;
@@ -8,7 +8,20 @@ using Microsoft.EntityFrameworkCore;
 namespace HookBridge.API.Services;
 public sealed class AuthService(AppDbContext db,IConfiguration config,IPasswordResetEmailSender resetEmail)
 {
- public async Task<object> Register(RegisterRequest r,CancellationToken ct){var email=r.Email.Trim().ToLowerInvariant();if(await db.Users.AnyAsync(x=>x.Email==email,ct))throw new InvalidOperationException("Email already registered");var tenant=new Tenant{Name=r.CompanyName.Trim()};var user=new User{TenantId=tenant.Id,Tenant=tenant,Email=email,PasswordHash=BCrypt.Net.BCrypt.HashPassword(r.Password)};tenant.OwnerUserId=user.Id;db.Users.Add(user);db.TenantEnvironments.AddRange(new TenantEnvironment{TenantId=tenant.Id,Name="production"},new TenantEnvironment{TenantId=tenant.Id,Name="staging"},new TenantEnvironment{TenantId=tenant.Id,Name="development"});await db.SaveChangesAsync(ct);return new{userId=user.Id,email=user.Email,tenantId=user.TenantId,message="Account created. Please sign in."};}
+ public async Task<object> Register(RegisterRequest r,CancellationToken ct)
+ {
+  var email=r.Email.Trim().ToLowerInvariant();
+  if(await db.Users.AnyAsync(x=>x.Email==email,ct))throw new InvalidOperationException("Email already registered");
+  await using var transaction=await db.Database.BeginTransactionAsync(ct);
+  var tenant=new Tenant{Name=r.CompanyName.Trim()};
+  var user=new User{TenantId=tenant.Id,Tenant=tenant,Email=email,PasswordHash=BCrypt.Net.BCrypt.HashPassword(r.Password)};
+  db.Users.Add(user);
+  await db.SaveChangesAsync(ct);
+  tenant.OwnerUserId=user.Id;
+  db.TenantEnvironments.AddRange(new TenantEnvironment{TenantId=tenant.Id,Name="production"},new TenantEnvironment{TenantId=tenant.Id,Name="staging"},new TenantEnvironment{TenantId=tenant.Id,Name="development"});
+  await db.SaveChangesAsync(ct);  await transaction.CommitAsync(ct);
+  return new{userId=user.Id,email=user.Email,tenantId=user.TenantId,message="Account created. Please sign in."};
+ }
  public async Task<object> Login(LoginRequest r,CancellationToken ct){var u=await db.Users.AsNoTracking().SingleOrDefaultAsync(x=>x.Email==r.Email.Trim().ToLowerInvariant(),ct);if(u is null||!BCrypt.Net.BCrypt.Verify(r.Password,u.PasswordHash))throw new UnauthorizedAccessException("Invalid email or password");if(u.MfaEnabled&&!TotpService.VerifyOrConsumeBackup(u,r.MfaCode))throw new UnauthorizedAccessException("A valid authenticator or backup code is required");await db.SaveChangesAsync(ct);return await Issue(u,ct);}
  public async Task<object> AcceptInvitation(AcceptInvitationRequest request,CancellationToken ct){if(string.IsNullOrWhiteSpace(request.Password)||request.Password.Length<8)throw new InvalidOperationException("Password must be at least 8 characters");var invitation=await db.TenantInvitations.SingleOrDefaultAsync(x=>x.TokenHash==Hash(request.Token),ct);if(invitation==null||invitation.AcceptedAt!=null||invitation.ExpiresAt<=DateTime.UtcNow)throw new InvalidOperationException("Invitation is invalid or expired.");if(await db.Users.AnyAsync(x=>x.Email==invitation.Email,ct))throw new InvalidOperationException("This email already has a HookBridge account.");var user=new User{TenantId=invitation.TenantId,Email=invitation.Email,Role=invitation.Role,PasswordHash=BCrypt.Net.BCrypt.HashPassword(request.Password)};db.Users.Add(user);invitation.AcceptedAt=DateTime.UtcNow;await db.SaveChangesAsync(ct);return new{userId=user.Id,user.Email,user.Role,message="Invitation accepted. Please sign in."};}
  public async Task<object> FederatedLogin(string provider,string subject,string email,CancellationToken ct){var identity=await db.FederatedIdentities.AsNoTracking().Where(x=>x.Provider==provider&&x.Subject==subject).Select(x=>x.UserId).SingleOrDefaultAsync(ct);User? user=identity==Guid.Empty?null:await db.Users.SingleAsync(x=>x.Id==identity,ct);if(user==null){var normalized=email.Trim().ToLowerInvariant();user=await db.Users.SingleOrDefaultAsync(x=>x.Email==normalized,ct);if(user==null){var tenant=new Tenant{Name=normalized.Split("@")[0]+" workspace"};user=new User{TenantId=tenant.Id,Tenant=tenant,Email=normalized,PasswordHash=BCrypt.Net.BCrypt.HashPassword(Convert.ToHexString(RandomNumberGenerator.GetBytes(24)))};db.Users.Add(user);db.TenantEnvironments.AddRange(new TenantEnvironment{TenantId=tenant.Id,Name="production"},new TenantEnvironment{TenantId=tenant.Id,Name="staging"},new TenantEnvironment{TenantId=tenant.Id,Name="development"});}db.FederatedIdentities.Add(new FederatedIdentity{UserId=user.Id,Provider=provider,Subject=subject});await db.SaveChangesAsync(ct);}return await Issue(user,ct);}
@@ -28,3 +41,4 @@ public static class TotpService
  public static bool Verify(string secret,string? code){if(string.IsNullOrWhiteSpace(code))return false;byte[] key;try{var b=secret.Replace('-','+').Replace('_','/');key=Convert.FromBase64String(b.PadRight((b.Length+3)/4*4,'='));}catch{return false;}var counter=DateTimeOffset.UtcNow.ToUnixTimeSeconds()/30;for(var i=-1;i<=1;i++){var data=BitConverter.GetBytes(System.Net.IPAddress.HostToNetworkOrder(counter+i));var hash=HMACSHA1.HashData(key,data);var offset=hash[^1]&15;var number=(BitConverter.ToUInt32(hash,offset)&0x7fffffff)%1000000;if(number.ToString("D6")==code)return true;}return false;}
  public static bool VerifyOrConsumeBackup(User user,string? code){if(Verify(user.MfaSecret,code))return true;if(string.IsNullOrWhiteSpace(code))return false;var hashes=user.MfaBackupCodeHashes.Split(',',StringSplitOptions.RemoveEmptyEntries).ToList();var hash=AuthService.Hash(code.Trim());if(!hashes.Remove(hash))return false;user.MfaBackupCodeHashes=string.Join(',',hashes);return true;}
 }
+

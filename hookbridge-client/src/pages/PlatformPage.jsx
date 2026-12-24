@@ -1,10 +1,9 @@
-﻿import {useEffect,useState} from 'react';
+import {useEffect,useState} from 'react';
 import {api} from '../api/hookBridgeApi';
 
 export default function PlatformPage(){
  const [members,setMembers]=useState([]),[invites,setInvites]=useState([]),[envs,setEnvs]=useState([]),[schemas,setSchemas]=useState([]),[alerts,setAlerts]=useState([]),[audit,setAudit]=useState([]),[settings,setSettings]=useState(null),[usage,setUsage]=useState(null),[notice,setNotice]=useState('');
- const load=async()=>{try{const results=await Promise.all([api.members(),api.invitations(),api.environments(),api.schemas(),api.alerts(),api.audit(),api.settings(),api.usage()]);setMembers(results[0].data);setInvites(results[1].data);setEnvs(results[2].data);setSchemas(results[3].data);setAlerts(results[4].data);setAudit(results[5].data);setSettings({...results[6].data,retryIntervalsSeconds:results[6].data.retryIntervalsSeconds.join(', ')});setUsage(results[7].data)}catch(e){setNotice(e.response?.data?.detail||'Could not load workspace settings.')}};
- useEffect(()=>{load()},[]);
+ const load=async()=>{const names=['members','invitations','environments','schemas','alerts','audit','settings','usage'];const calls=[api.members(),api.invitations(),api.environments(),api.schemas(),api.alerts(),api.audit(),api.settings(),api.usage()];const setters=[setMembers,setInvites,setEnvs,setSchemas,setAlerts,setAudit,x=>setSettings({...x,retryIntervalsSeconds:x.retryIntervalsSeconds.join(', ')}),setUsage];const results=await Promise.allSettled(calls);const failed=[];results.forEach((r,i)=>{if(r.status==='fulfilled')setters[i](r.value.data);else failed.push(`${names[i]}: ${r.reason.response?.status||'network'} ${r.reason.response?.data?.detail||r.reason.message||'request failed'}`)});setNotice(failed.join(' · '))};useEffect(()=>{load()},[]);
  async function run(action,message){try{await action();setNotice(message);await load()}catch(e){setNotice(e.response?.data?.detail||e.response?.data||'Action failed.')}}
  async function invite(e){e.preventDefault();const f=new FormData(e.currentTarget);await run(()=>api.invite({email:f.get('email'),role:f.get('role')}),'Invitation sent.');e.currentTarget.reset()}
  async function saveSettings(e){e.preventDefault();const f=new FormData(e.currentTarget);const intervals=String(f.get('retryIntervalsSeconds')).split(',').map(x=>Number(x.trim())).filter(Number.isFinite);await run(()=>api.saveSettings({maxDeliveryAttempts:Number(f.get('maxDeliveryAttempts')),retryIntervalsSeconds:intervals,monthlyEventLimit:Number(f.get('monthlyEventLimit')),maxEventSizeBytes:Number(f.get('maxEventSizeBytes'))}),'Workspace settings saved.')}
@@ -19,5 +18,6 @@ export default function PlatformPage(){
  <section className="panel platform-panel"><div className="panel-head"><div><h2>Recent audit log</h2><p>Workspace API changes and their response status.</p></div></div><DataTable headers={['Time','Action','Resource','HTTP']} rows={audit.map(x=>[new Date(x.createdAt).toLocaleString(),x.action,x.resource,x.statusCode])}/></section></>;
 }
 function DataTable({headers,rows}){return <div className="table-wrap"><table><thead><tr>{headers.map(x=><th key={x}>{x}</th>)}</tr></thead><tbody>{rows.map((row,i)=><tr key={i}>{row.map((v,j)=><td key={j}>{v}</td>)}</tr>)}</tbody></table>{!rows.length&&<div className="empty">Nothing to show yet.</div>}</div>}
+
 
 
